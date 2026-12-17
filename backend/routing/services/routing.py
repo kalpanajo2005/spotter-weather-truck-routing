@@ -124,22 +124,23 @@ def _query_osrm(
         params["alternatives"] = "false"
 
     resp: requests.Response | None = None
-    for attempt in range(2):
+    backoffs = (0.6, 1.4)
+    for attempt in range(3):
         try:
             resp = SESSION.get(
                 url,
                 params=params,
                 headers={"User-Agent": settings.HTTP_USER_AGENT},
-                timeout=9,
+                timeout=12,
             )
-            if resp.status_code in (429, 502, 503) and attempt == 0:
-                time.sleep(0.6)
+            if resp.status_code in (429, 502, 503) and attempt < 2:
+                time.sleep(backoffs[attempt])
                 continue
             resp.raise_for_status()
             break
         except (requests.Timeout, requests.ConnectionError):
-            if attempt == 0:
-                time.sleep(0.6)
+            if attempt < 2:
+                time.sleep(backoffs[attempt])
                 continue
             raise
     assert resp is not None

@@ -1,4 +1,4 @@
-"""Batched, UTC-aligned Open-Meteo weather client with snowfall cm->in guard and ETA interpolation."""
+"""Batched, UTC-aligned weather client (Open-Meteo primary + MET Norway fallback) with ETA interpolation."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 SESSION = requests.Session()
 
 CM_TO_INCH = 1.0 / 2.54
+MM_TO_INCH = 1.0 / 25.4
+MS_TO_MPH = 2.23693629
 HEATMAP_HOURS = 49  # T+0h through T+48h inclusive
 
 
@@ -26,6 +28,22 @@ def _parse_utc_hour(iso_str: str) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _retry_delay_seconds(resp: requests.Response | None, default_delay: float) -> float | None:
+    """Return bounded retry delay, or None if Retry-After indicates an extended rate-limit window."""
+    if resp is None:
+        return default_delay
+    raw = resp.headers.get("Retry-After")
+    if raw is not None:
+        try:
+            wait_s = float(raw)
+            if wait_s > 10.0:
+                return None
+            return max(0.5, min(4.0, wait_s))
+        except ValueError:
+            pass
+    return default_delay
 
 
 def _fetch_open_meteo_chunk(
@@ -37,7 +55,7 @@ def _fetch_open_meteo_chunk(
     lons = ",".join(f"{lon:.3f}" for _, lon in coords)
 
     resp: requests.Response | None = None
-    backoffs = (0.6, 1.4)
+    backoffs = (0.8, 2.0)
     for attempt in range(3):
         try:
             resp = SESSION.get(
@@ -54,11 +72,13 @@ def _fetch_open_meteo_chunk(
                     "forecast_days": forecast_days,
                 },
                 headers={"User-Agent": settings.HTTP_USER_AGENT},
-                timeout=16,
+                timeout=14,
             )
             if resp.status_code in (429, 502, 503) and attempt < 2:
-                time.sleep(backoffs[attempt])
-                continue
+                delay = _retry_delay_seconds(resp, backoffs[attempt])
+                if delay is not None:
+                    time.sleep(delay)
+                    continue
             resp.raise_for_status()
             break
         except (requests.Timeout, requests.ConnectionError):
@@ -75,6 +95,202 @@ def _fetch_open_meteo_chunk(
     if isinstance(payload, list):
         return payload
     raise ValueError("Unexpected Open-Meteo response shape.")
+
+
+def _symbol_to_wmo_code(symbol: str) -> int:
+    s = symbol.lower()
+    if "thunder" in s:
+        return 95
+    if "heavysnow" in s:
+        return 75
+    if "snow" in s:
+        return 73
+    if "sleet" in s:
+        return 68
+    if "heavyrain" in s:
+        return 65
+    if "rain" in s:
+        return 63
+    if "fog" in s:
+        return 45
+    if "cloudy" in s:
+        return 3
+    if "partlycloudy" in s:
+        return 2
+    if "fair" in s:
+        return 1
+    return 0
+
+
+def _normalize_metno_series(payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize MET Norway Locationforecast 2.0 compact timeseries to standard weather series."""
+    timeseries = (payload.get("properties") or {}).get("timeseries") or []
+    times: list[datetime] = []
+    wind_mph: list[float] = []
+    gust_mph: list[float] = []
+    rain_in_hr: list[float] = []
+    snow_in_hr: list[float] = []
+    precip_in_hr: list[float] = []
+    temp_f: list[float] = []
+    weather_code: list[int] = []
+
+    for entry in timeseries:
+        raw_time = entry.get("time")
+        if not raw_time:
+            continue
+        times.append(_parse_utc_hour(raw_time))
+        data = entry.get("data") or {}
+        instant = (data.get("instant") or {}).get("details") or {}
+
+        ws_ms = float(instant.get("wind_speed") or 0.0)
+        ws_mph = max(0.0, round(ws_ms * MS_TO_MPH, 3))
+        gust_raw = instant.get("wind_speed_of_gust")
+        gs_mph = (
+            max(ws_mph, round(float(gust_raw) * MS_TO_MPH, 3))
+            if gust_raw is not None
+            else round(ws_mph * 1.35, 3)
+        )
+        tc = instant.get("air_temperature")
+        tf = round(float(tc) * 9.0 / 5.0 + 32.0, 3) if tc is not None else 50.0
+
+        next_1 = data.get("next_1_hours") or {}
+        next_6 = data.get("next_6_hours") or {}
+        next_12 = data.get("next_12_hours") or {}
+
+        if next_1:
+            period_hours = 1.0
+            period = next_1
+        elif next_6:
+            period_hours = 6.0
+            period = next_6
+        elif next_12:
+            period_hours = 12.0
+            period = next_12
+        else:
+            period_hours = 1.0
+            period = {}
+
+        details = period.get("details") or {}
+        symbol = str((period.get("summary") or {}).get("symbol_code") or "")
+        precip_mm_hr = max(0.0, float(details.get("precipitation_amount") or 0.0)) / period_hours
+        p_in = round(precip_mm_hr * MM_TO_INCH, 3)
+
+        sym_l = symbol.lower()
+        if "snow" in sym_l:
+            s_in = round(p_in * 10.0, 3)
+            r_in = 0.0
+        elif "sleet" in sym_l:
+            s_in = round(p_in * 5.0, 3)
+            r_in = round(p_in * 0.5, 3)
+        else:
+            r_in = p_in
+            s_in = 0.0
+
+        wind_mph.append(ws_mph)
+        gust_mph.append(gs_mph)
+        rain_in_hr.append(r_in)
+        snow_in_hr.append(s_in)
+        precip_in_hr.append(p_in)
+        temp_f.append(tf)
+        weather_code.append(_symbol_to_wmo_code(symbol))
+
+    return {
+        "times": times,
+        "wind_mph": wind_mph,
+        "gust_mph": gust_mph,
+        "rain_in_hr": rain_in_hr,
+        "snow_in_hr": snow_in_hr,
+        "precip_in_hr": precip_in_hr,
+        "temp_f": temp_f,
+        "weather_code": weather_code,
+    }
+
+
+def _fetch_metno_point(lat: float, lon: float) -> dict[str, Any]:
+    r_lat = round(lat, 2)
+    r_lon = round(lon, 2)
+    cache_key = f"metno:v1:{r_lat}:{r_lon}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    resp = SESSION.get(
+        settings.MET_NO_BASE_URL,
+        params={"lat": f"{r_lat:.4f}", "lon": f"{r_lon:.4f}"},
+        headers={
+            "User-Agent": settings.HTTP_USER_AGENT,
+            "Accept": "application/json",
+        },
+        timeout=8,
+    )
+    resp.raise_for_status()
+    norm = _normalize_metno_series(resp.json())
+    if norm["times"]:
+        cache.set(cache_key, norm, timeout=1800)
+    return norm
+
+
+def _select_anchor_coords(coords: list[tuple[float, float]], max_anchors: int = 24) -> list[tuple[float, float]]:
+    if len(coords) <= max_anchors:
+        return list(dict.fromkeys((round(lat, 2), round(lon, 2)) for lat, lon in coords))
+
+    lats = [c[0] for c in coords]
+    lons = [c[1] for c in coords]
+    lat_span = max(0.5, max(lats) - min(lats))
+    lon_span = max(0.5, max(lons) - min(lons))
+
+    step = max(0.5, math.sqrt((lat_span * lon_span) / max_anchors))
+    anchors: list[tuple[float, float]] = []
+    for _ in range(6):
+        snapped = list(
+            dict.fromkeys(
+                (round(round(lat / step) * step, 2), round(round(lon / step) * step, 2))
+                for lat, lon in coords
+            )
+        )
+        anchors = snapped
+        if len(anchors) <= max_anchors:
+            break
+        step *= 1.35
+
+    if len(anchors) > max_anchors:
+        stride = len(anchors) / max_anchors
+        anchors = [anchors[int(i * stride)] for i in range(max_anchors)]
+    return anchors
+
+
+def _fetch_weather_via_metno(coords: list[tuple[float, float]]) -> dict[tuple[float, float], dict[str, Any]]:
+    anchors = _select_anchor_coords(coords, max_anchors=24)
+    fetched: dict[tuple[float, float], dict[str, Any]] = {}
+    last_exc: Exception | None = None
+
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(anchors)))) as pool:
+        fut_map = {pool.submit(_fetch_metno_point, a_lat, a_lon): (a_lat, a_lon) for a_lat, a_lon in anchors}
+        for fut in as_completed(fut_map):
+            anchor = fut_map[fut]
+            try:
+                series = fut.result()
+                if series.get("times"):
+                    fetched[anchor] = series
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("MET Norway fallback failed for %s: %s", anchor, exc)
+
+    if not fetched:
+        if isinstance(last_exc, requests.RequestException):
+            raise last_exc
+        raise requests.RequestException(f"Fallback weather provider failed: {last_exc}")
+
+    fetched_items = list(fetched.items())
+    out: dict[tuple[float, float], dict[str, Any]] = {}
+    for lat, lon in coords:
+        cos_lat = max(0.25, math.cos(math.radians(lat)))
+        _, best_series = min(
+            fetched_items,
+            key=lambda item: (lat - item[0][0]) ** 2 + ((lon - item[0][1]) * cos_lat) ** 2,
+        )
+        out[(lat, lon)] = best_series
+    return out
 
 
 def _normalize_series(item: dict[str, Any]) -> dict[str, Any]:
@@ -125,23 +341,24 @@ def fetch_weather_for_points(
     max_utc: datetime,
 ) -> dict[tuple[float, float], dict[str, Any]]:
     """
-    Fetch UTC hourly forecasts for arbitrary coordinates using caching and batched chunking.
-    Coordinates are cached at 0.1-degree (~6.9 mi) spatial buckets for 15 minutes.
+    Fetch UTC hourly forecasts for arbitrary coordinates using caching, batched Open-Meteo
+    chunking, stale-cache backup, and automatic MET Norway fallback on upstream rate-limits.
     """
     now_utc = datetime.now(timezone.utc)
     past_days = 1 if (min_utc <= now_utc + timedelta(minutes=15) or min_utc.date() < now_utc.date()) else 0
-    days_ahead = max(3, min(16, int(((max_utc - now_utc).total_seconds() // 86400) + 2)))
-    time_bucket = now_utc.strftime("%Y%m%d%H")
+    raw_days_ahead = max(3, min(16, int(((max_utc - now_utc).total_seconds() // 86400) + 2)))
+    days_ahead = 5 if raw_days_ahead <= 5 else (9 if raw_days_ahead <= 9 else 16)
+    time_bucket = f"{now_utc.strftime('%Y%m%d')}_{(now_utc.hour // 3) * 3:02d}"
 
     results: dict[tuple[float, float], dict[str, Any]] = {}
     missing_buckets: dict[tuple[float, float], list[tuple[float, float]]] = {}
 
     for lat, lon in points:
-        # 0.15 deg (~10.4 mi) matches regional NWP grid scale and prevents burst limits on 10 mi routes
-        b_lat = round(round(lat / 0.15) * 0.15, 2)
-        b_lon = round(round(lon / 0.15) * 0.15, 2)
+        # 0.25 deg (~17 mi) matches regional NWP model grid and cuts Open-Meteo burst volume
+        b_lat = round(round(lat / 0.25) * 0.25, 2)
+        b_lon = round(round(lon / 0.25) * 0.25, 2)
         b_key = (0.0 if b_lat == 0.0 else b_lat, 0.0 if b_lon == 0.0 else b_lon)
-        cache_key = f"om:v3:{time_bucket}:{past_days}:{days_ahead}:{b_key[0]}:{b_key[1]}"
+        cache_key = f"om:v4:{time_bucket}:{past_days}:{days_ahead}:{b_key[0]}:{b_key[1]}"
         cached = cache.get(cache_key)
         if cached is not None:
             results[(lat, lon)] = cached
@@ -157,25 +374,54 @@ def fetch_weather_for_points(
         ]
 
         fetched_by_bucket: dict[tuple[float, float], dict[str, Any]] = {}
-        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+        open_meteo_failed = False
+
+        with ThreadPoolExecutor(max_workers=min(2, len(chunks))) as pool:
             future_map = {
                 pool.submit(_fetch_open_meteo_chunk, chunk, past_days, days_ahead): chunk
                 for chunk in chunks
             }
             for fut in as_completed(future_map):
                 chunk = future_map[fut]
-                items = fut.result()
-                if len(items) != len(chunk):
-                    raise ValueError(
-                        f"Open-Meteo returned {len(items)} items for {len(chunk)} coordinates."
-                    )
-                for coord, item in zip(chunk, items):
-                    norm = _normalize_series(item)
+                try:
+                    items = fut.result()
+                    if len(items) != len(chunk):
+                        raise ValueError(
+                            f"Open-Meteo returned {len(items)} items for {len(chunk)} coordinates."
+                        )
+                    for coord, item in zip(chunk, items):
+                        norm = _normalize_series(item)
+                        fetched_by_bucket[coord] = norm
+                        cache_key = (
+                            f"om:v4:{time_bucket}:{past_days}:{days_ahead}:{coord[0]}:{coord[1]}"
+                        )
+                        stale_key = f"om:stale:v4:{past_days}:{days_ahead}:{coord[0]}:{coord[1]}"
+                        cache.set(cache_key, norm, timeout=1800)
+                        cache.set(stale_key, norm, timeout=21600)
+                except (requests.RequestException, ValueError) as exc:
+                    open_meteo_failed = True
+                    logger.warning("Open-Meteo chunk failed, will use fallback: %s", exc)
+
+        if open_meteo_failed:
+            still_missing: list[tuple[float, float]] = []
+            for coord in unique_missing:
+                if coord in fetched_by_bucket:
+                    continue
+                stale_key = f"om:stale:v4:{past_days}:{days_ahead}:{coord[0]}:{coord[1]}"
+                stale = cache.get(stale_key)
+                if stale is not None:
+                    fetched_by_bucket[coord] = stale
+                else:
+                    still_missing.append(coord)
+
+            if still_missing:
+                fallback_map = _fetch_weather_via_metno(still_missing)
+                for coord, norm in fallback_map.items():
                     fetched_by_bucket[coord] = norm
                     cache_key = (
-                        f"om:v3:{time_bucket}:{past_days}:{days_ahead}:{coord[0]}:{coord[1]}"
+                        f"om:v4:{time_bucket}:{past_days}:{days_ahead}:{coord[0]}:{coord[1]}"
                     )
-                    cache.set(cache_key, norm, timeout=900)
+                    cache.set(cache_key, norm, timeout=1800)
 
         for b_key, orig_points in missing_buckets.items():
             norm = fetched_by_bucket[b_key]

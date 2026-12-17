@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpDown, Navigation } from 'lucide-react';
-import type { GeoLocation, SamplingInterval, WeatherMode } from '../../types/routing';
+import type { GeoLocation, SamplingInterval } from '../../types/routing';
 import { toLocalDateTimeInputValue } from '../../utils/formatters';
 import { LocationAutocomplete } from './LocationAutocomplete';
 
@@ -37,7 +37,6 @@ interface DispatchFormProps {
   loadWeightLbs: number;
   intervalMiles: SamplingInterval;
   hosEnabled: boolean;
-  weatherMode: WeatherMode;
   loading: boolean;
   hasPendingEdits: boolean;
   onOriginTextChange: (t: string) => void;
@@ -50,7 +49,6 @@ interface DispatchFormProps {
   onApplyLoadPreset: (lbs: number) => void;
   onIntervalChange: (interval: SamplingInterval) => void;
   onHosToggle: (enabled: boolean) => void;
-  onWeatherModeChange: (mode: WeatherMode) => void;
   onApplyPreset: (preset: CorridorPreset) => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -64,7 +62,6 @@ export const DispatchForm: React.FC<DispatchFormProps> = ({
   loadWeightLbs,
   intervalMiles,
   hosEnabled,
-  weatherMode,
   loading,
   hasPendingEdits,
   onOriginTextChange,
@@ -77,7 +74,6 @@ export const DispatchForm: React.FC<DispatchFormProps> = ({
   onApplyLoadPreset,
   onIntervalChange,
   onHosToggle,
-  onWeatherModeChange,
   onApplyPreset,
   onSubmit,
 }) => {
@@ -242,8 +238,8 @@ export const DispatchForm: React.FC<DispatchFormProps> = ({
         </p>
       </div>
 
-      {/* Driver Compliance (HOS) & Forecast Mode */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+      {/* Driver Compliance (HOS) */}
+      <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
           <input
             type="checkbox"
@@ -251,34 +247,8 @@ export const DispatchForm: React.FC<DispatchFormProps> = ({
             onChange={(e) => onHosToggle(e.target.checked)}
             className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0a3642]"
           />
-          <span className="font-medium">HOS Rests (11h/10h)</span>
+          <span className="font-medium">HOS Rests (11h/10h + 30m break)</span>
         </label>
-
-        <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => onWeatherModeChange('live')}
-            className={`rounded px-2 py-0.5 font-medium transition ${
-              weatherMode === 'live'
-                ? 'bg-[#0a3642] text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Live
-          </button>
-          <button
-            type="button"
-            onClick={() => onWeatherModeChange('demo_storm')}
-            title="Simulate a moving Plains/Mountain storm to test load rules and departure shifts"
-            className={`rounded px-2 py-0.5 font-medium transition ${
-              weatherMode === 'demo_storm'
-                ? 'bg-amber-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Storm Demo
-          </button>
-        </div>
       </div>
 
       {hasPendingEdits && !loading && (

@@ -76,7 +76,7 @@ export const RouteCardList: React.FC<RouteCardListProps> = ({
     const r = selectedRoute;
     const rs = r.risk_summary;
     const lines = [
-      `SPOTTER DISPATCH BRIEF (${analysis.weather_mode === 'demo_storm' ? 'SIMULATED STORM DEMO' : 'LIVE FORECAST'})`,
+      'SPOTTER DISPATCH BRIEF',
       `Corridor: ${analysis.origin.label} -> ${analysis.destination.label}`,
       `Recommended / Selected: ${r.name} (Rank #${r.rank})`,
       `Departure: ${formatEtaShort(analysis.departure_utc)} | ETA: ${formatEtaShort(r.eta_arrival_utc)}`,
@@ -104,15 +104,6 @@ export const RouteCardList: React.FC<RouteCardListProps> = ({
 
   return (
     <div className="space-y-3 bg-slate-50 p-4">
-      {/* Simulated Storm Scenario Notice */}
-      {analysis.weather_mode === 'demo_storm' && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-          <span className="font-semibold">Simulated Storm Scenario (Demo Mode):</span> Synthetic
-          moving storm front active along corridor. Switch back to <strong>Live</strong> for real
-          forecast data.
-        </div>
-      )}
-
       {/* Active NWS Alerts (US corridors) */}
       {nwsAlerts.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-white p-3">

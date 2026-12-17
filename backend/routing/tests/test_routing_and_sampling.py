@@ -3,12 +3,18 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import requests
 from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from routing.services.routing import RawRoute, _decode_polyline, fetch_three_routes
 from routing.services.sampling import haversine_miles, sample_route_checkpoints
-from routing.services.weather import _normalize_series, interpolate_weather_at_time
+from routing.services.weather import (
+    _normalize_metno_series,
+    _normalize_series,
+    fetch_weather_for_points,
+    interpolate_weather_at_time,
+)
 
 
 class SamplingTests(SimpleTestCase):
@@ -92,6 +98,57 @@ class WeatherNormalizationTests(SimpleTestCase):
         wx = interpolate_weather_at_time(norm, datetime(2026, 12, 16, 13, 30, tzinfo=timezone.utc))
         self.assertAlmostEqual(wx["wind_mph"], 10.0, places=1)
         self.assertAlmostEqual(wx["temp_f"], -9.0, places=1)
+
+    def test_normalize_metno_series_converts_units_and_snow_symbol(self):
+        payload = {
+            "properties": {
+                "timeseries": [
+                    {
+                        "time": "2026-12-17T12:00:00Z",
+                        "data": {
+                            "instant": {
+                                "details": {
+                                    "air_temperature": 0.0,
+                                    "wind_speed": 10.0,
+                                }
+                            },
+                            "next_1_hours": {
+                                "summary": {"symbol_code": "heavysnow"},
+                                "details": {"precipitation_amount": 2.54},
+                            },
+                        },
+                    }
+                ]
+            }
+        }
+        norm = _normalize_metno_series(payload)
+        self.assertAlmostEqual(norm["wind_mph"][0], 22.369, places=2)
+        self.assertAlmostEqual(norm["temp_f"][0], 32.0, places=1)
+        self.assertAlmostEqual(norm["snow_in_hr"][0], 1.0, places=2)
+        self.assertEqual(norm["rain_in_hr"][0], 0.0)
+        self.assertEqual(norm["weather_code"][0], 75)
+
+    @patch("routing.services.weather._fetch_metno_point")
+    @patch("routing.services.weather._fetch_open_meteo_chunk")
+    def test_fetch_weather_falls_back_to_metno_on_open_meteo_429(self, mock_om, mock_metno):
+        cache.clear()
+        mock_om.side_effect = requests.HTTPError("429 Client Error: Too Many Requests")
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        mock_metno.return_value = {
+            "times": [now, now + timedelta(hours=1)],
+            "wind_mph": [18.0, 20.0],
+            "gust_mph": [24.0, 27.0],
+            "rain_in_hr": [0.0, 0.1],
+            "snow_in_hr": [0.0, 0.0],
+            "precip_in_hr": [0.0, 0.1],
+            "temp_f": [38.0, 39.0],
+            "weather_code": [3, 63],
+        }
+        pts = [(41.88, -87.63), (39.74, -104.99)]
+        res = fetch_weather_for_points(pts, now, now + timedelta(hours=24))
+        self.assertEqual(set(res.keys()), set(pts))
+        self.assertEqual(res[(41.88, -87.63)]["wind_mph"], [18.0, 20.0])
+        self.assertGreaterEqual(mock_metno.call_count, 1)
 
 
 class RoutingPerturbationTests(SimpleTestCase):

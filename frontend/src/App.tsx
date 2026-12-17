@@ -15,7 +15,6 @@ import type {
   GeoLocation,
   HeatmapMetric,
   SamplingInterval,
-  WeatherMode,
 } from './types/routing';
 import { toLocalDateTimeInputValue } from './utils/formatters';
 import { interpolatePointOnRoute } from './utils/routeGeometry';
@@ -43,7 +42,6 @@ export function App() {
   const [loadWeightLbs, setLoadWeightLbs] = useState(35_000);
   const [intervalMiles, setIntervalMiles] = useState<SamplingInterval>(25);
   const [hosEnabled, setHosEnabled] = useState(false);
-  const [weatherMode, setWeatherMode] = useState<WeatherMode>('live');
 
   const [analysis, setAnalysis] = useState<AnalyzeRoutesResponse | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
@@ -74,8 +72,7 @@ export function App() {
     depLocal: string,
     weight: number,
     interval: SamplingInterval,
-    hos: boolean,
-    mode: WeatherMode
+    hos: boolean
   ) => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -101,7 +98,7 @@ export function App() {
           load_weight_lbs: weight,
           interval_miles: interval,
           hos_enabled: hos,
-          weather_mode: mode,
+          weather_mode: 'live',
         },
         controller.signal
       );
@@ -136,8 +133,7 @@ export function App() {
       departureLocal,
       loadWeightLbs,
       intervalMiles,
-      hosEnabled,
-      weatherMode
+      hosEnabled
     );
     return () => abortRef.current?.abort();
   }, []);
@@ -162,8 +158,7 @@ export function App() {
       departureLocal,
       loadWeightLbs,
       intervalMiles,
-      hosEnabled,
-      weatherMode
+      hosEnabled
     );
     if (window.innerWidth < 1024) {
       setMobileRailOpen(false);
@@ -181,8 +176,7 @@ export function App() {
       departureLocal,
       loadWeightLbs,
       intervalMiles,
-      hosEnabled,
-      weatherMode
+      hosEnabled
     );
   };
 
@@ -199,8 +193,7 @@ export function App() {
       nextLocal,
       loadWeightLbs,
       intervalMiles,
-      hosEnabled,
-      weatherMode
+      hosEnabled
     );
   };
 
@@ -263,11 +256,9 @@ export function App() {
           </div>
           {selectedRoute && (
             <span className="text-[11px] font-medium text-slate-500">
-              {analysis?.weather_mode === 'demo_storm'
-                ? 'Storm Demo'
-                : selectedRoute.provider === 'tomtom'
-                  ? 'TomTom Truck'
-                  : 'Live Forecast'}
+              {selectedRoute.provider === 'tomtom'
+                ? 'TomTom Truck'
+                : 'OSRM + Weather'}
             </span>
           )}
         </div>
@@ -283,7 +274,6 @@ export function App() {
             loadWeightLbs={loadWeightLbs}
             intervalMiles={intervalMiles}
             hosEnabled={hosEnabled}
-            weatherMode={weatherMode}
             loading={loading}
             hasPendingEdits={hasPendingEdits}
             onOriginTextChange={(t) => {
@@ -320,8 +310,7 @@ export function App() {
                   departureLocal,
                   lbs,
                   intervalMiles,
-                  hosEnabled,
-                  weatherMode
+                  hosEnabled
                 );
               }
             }}
@@ -334,8 +323,7 @@ export function App() {
                   departureLocal,
                   loadWeightLbs,
                   newInterval,
-                  hosEnabled,
-                  weatherMode
+                  hosEnabled
                 );
               }
             }}
@@ -348,22 +336,7 @@ export function App() {
                   departureLocal,
                   loadWeightLbs,
                   intervalMiles,
-                  enabled,
-                  weatherMode
-                );
-              }
-            }}
-            onWeatherModeChange={(mode) => {
-              setWeatherMode(mode);
-              if (analysis && originText.trim() && destText.trim()) {
-                void runAnalysis(
-                  originLoc ?? originText.trim(),
-                  destLoc ?? destText.trim(),
-                  departureLocal,
-                  loadWeightLbs,
-                  intervalMiles,
-                  hosEnabled,
-                  mode
+                  enabled
                 );
               }
             }}

@@ -6,7 +6,7 @@ export type RiskSlug = 'low' | 'moderate' | 'high' | 'severe' | 'no_travel';
 
 export type HeatmapMetric = 'risk' | 'wind' | 'rain' | 'snow';
 
-export type WeatherMode = 'live' | 'demo_storm';
+export type WeatherMode = 'live';
 
 export interface GeoLocation {
   label: string;
@@ -166,5 +166,5 @@ export interface AnalyzeRoutesRequest {
   load_weight_lbs: number;
   interval_miles: SamplingInterval;
   hos_enabled: boolean;
-  weather_mode: WeatherMode;
+  weather_mode?: WeatherMode;
 }

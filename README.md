@@ -14,7 +14,7 @@ A full-stack **React + TypeScript + MapLibre GL JS + Django REST Framework** app
 - **Load-Weight Crosswind Escalation:** Escalates wind severity automatically for heavy trailers (`>30,000 lb` and `>40,000 lb` thresholds).
 - **Safety-First Ranking & Departure Optimizer:** Ranks routes by fewest **No Travel** → **Severe** → **High** miles → lowest average risk → shortest time, and checks `+3h` to `+24h` departure offsets for safer windows.
 - **0–48h Interactive Heatmap & Milepost Profile:** Smooth `60fps` Web Mercator corridor heatmap (**Risk**, **Wind**, **Rain**, **Snow**), animated truck marker, clickable SVG milepost chart, and active **US NWS Advisories**.
-- **100% Real-World Data (+ Optional Storm Demo):** Defaults to live geocoding, routing, weather, and NWS alerts, with a toggleable `Storm Demo` mode for testing storm rules on calm days.
+- **Real-World Data:** Uses live geocoding (Photon/Nominatim), highway routing (OSRM/TomTom), hourly weather forecasts (Open-Meteo with MET Norway fallback), and US NWS alerts.
 
 ---
 
@@ -25,7 +25,7 @@ A full-stack **React + TypeScript + MapLibre GL JS + Django REST Framework** app
 | **Frontend** | React 19, TypeScript, Tailwind CSS v4, Vite 6, MapLibre GL JS v5 |
 | **Backend** | Python 3.13, Django 6.1, Django REST Framework, Gunicorn, WhiteNoise |
 | **Routing & Geocoding** | OSRM (`router.project-osrm.org`), Photon, Nominatim fallback, optional TomTom |
-| **Weather & Map Tiles** | Open-Meteo Forecast API, NWS (`api.weather.gov`), OpenFreeMap vector tiles |
+| **Weather & Map Tiles** | Open-Meteo (MET Norway fallback), NWS (`api.weather.gov`), OpenFreeMap tiles |
 
 ---
 
@@ -38,7 +38,7 @@ flowchart LR
     UI["React + MapLibre UI"] -->|"REST JSON"| API["Django + DRF API"]
     API -->|"Routes"| OSRM["OSRM / TomTom"]
     API -->|"Places"| Geo["Photon / Nominatim"]
-    API -->|"Hourly Forecast"| Wx["Open-Meteo"]
+    API -->|"Hourly Forecast"| Wx["Open-Meteo / MET Norway"]
     API -->|"US Alerts"| NWS["NWS Weather.gov"]
     API -->|"Cache"| Tmp["FileBasedCache"]
     UI -->|"Vector Tiles"| Map["OpenFreeMap"]

@@ -124,6 +124,10 @@ TOMTOM_API_KEY = os.getenv("TOMTOM_API_KEY", "").strip()
 PHOTON_BASE_URL = os.getenv("PHOTON_BASE_URL", "https://photon.komoot.io")
 NOMINATIM_BASE_URL = os.getenv("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org")
 OPEN_METEO_BASE_URL = os.getenv("OPEN_METEO_BASE_URL", "https://api.open-meteo.com/v1/forecast")
+MET_NO_BASE_URL = os.getenv(
+    "MET_NO_BASE_URL",
+    "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+)
 HTTP_USER_AGENT = os.getenv(
     "HTTP_USER_AGENT",
     "SpotterWeatherTruckRouting/1.0 (https://github.com/spotter-assessment)",
