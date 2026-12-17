@@ -88,7 +88,7 @@ flowchart TD
 │   ├── config/                # Django settings, URLs (API + SPA fallback), WSGI
 │   ├── routing/
 │   │   ├── services/          # analyzer, routing, sampling, corridor, weather, nws_alerts, risk_engine, geocoding
-│   │   ├── tests/             # 28 backend unit & API integration tests
+│   │   ├── tests/             # 30 backend unit & API integration tests
 │   │   ├── serializers.py
 │   │   ├── urls.py
 │   │   └── views.py
